@@ -4,8 +4,8 @@ name: build-g16
 # (예외: 강제 업데이트용 app-config.json, 개인정보처리방침 privacy.html, gh-pages 번들)
 # 비공개 G16 소스를 G16_TOKEN으로 가져와 빌드하고, 결과를 비공개 릴리스 최신본으로 되돌린 뒤
 # 공개 아티팩트·이전 실행 기록을 삭제한다. 워크플로 자체와 app-config/privacy/gh-pages는 삭제하지 않는다.
-# 고정 업로드 키는 이 공개 저장소의 Actions Secrets(ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD)로만
-# 복원한다. 키스토어·비밀번호를 비공개 저장소 signing/ 등에 커밋하는 방식은 쓰지 않는다(토큰 유출 시 함께 노출).
+# 기존 앱 구조: 공개 저장소 secret은 G16_TOKEN 1개뿐이고, 고정 업로드 키는 비공개 G16 저장소 signing/에 있어
+# 토큰으로 소스와 함께 받아 빌드 중에만 쓴다. 비밀 값은 채팅·로그에 남기지 않는다.
 on:
   workflow_dispatch:  # 수동 실행 전용
 permissions:
@@ -23,9 +23,12 @@ jobs:
           path: src
       - name: Security check
         run: |
-          if find src -iname '*.jks' -o -iname '*.keystore' -o -iname '*password*' -o -iname '*.pem' | grep .; then
-            echo "secret-bearing file found in source"; exit 1
+          # signing/의 고정 키 외에 비밀 파일이 있으면 실패한다.
+          if find src -path src/signing -prune -o \( -iname '*.jks' -o -iname '*.keystore' -o -iname '*password*' -o -iname '*.pem' \) -print | grep .; then
+            echo "secret-bearing file found outside signing/"; exit 1
           fi
+          test -f src/signing/upload.jks
+          test -f src/signing/keystore-password.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -42,15 +45,11 @@ jobs:
           unzip -q /tmp/gradle.zip -d /tmp
           echo "/tmp/gradle-8.9/bin" >> "$GITHUB_PATH"
       - name: Prepare fixed signing key
-        env:
-          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KS_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          if [ -z "$KS_B64" ] || [ -z "$KS_PW" ]; then
-            echo "::error::고정 업로드 키 시크릿(ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD)이 없습니다. 빌드마다 키가 바뀌는 임시 키는 사용하지 않습니다."
-            exit 1
-          fi
-          echo "$KS_B64" | base64 -d > /tmp/upload.jks
+          # 비공개 저장소 signing/의 고정 키를 러너 임시 위치로 복사해 빌드 중에만 쓴다.
+          cp src/signing/upload.jks /tmp/upload.jks
+          KS_PW="$(head -n1 src/signing/keystore-password.txt | tr -d '\r\n')"
+          echo "::add-mask::$KS_PW"
           echo "ANDROID_KEYSTORE_PATH=/tmp/upload.jks" >> "$GITHUB_ENV"
           echo "ANDROID_KEYSTORE_PASSWORD=$KS_PW" >> "$GITHUB_ENV"
           echo "ANDROID_KEY_PASSWORD=$KS_PW" >> "$GITHUB_ENV"
@@ -78,8 +77,8 @@ jobs:
       - name: Collect outputs
         run: |
           mkdir -p out
-          cp src/android/g16/app/build/outputs/apk/release/app-release.apk out/G16-app-1.0.0.apk
-          cp src/android/g16/app/build/outputs/bundle/release/app-release.aab out/G16-app-1.0.0.aab
+          cp src/android/g16/app/build/outputs/apk/release/app-release.apk out/G16-app-1.0.1.apk
+          cp src/android/g16/app/build/outputs/bundle/release/app-release.aab out/G16-app-1.0.1.aab
           (cd src/prototype && zip -qr ../../out/G16-prototype.zip .)
           ls -lh out
           if find out -iname '*.jks' -o -iname '*password*' | grep .; then exit 1; fi
@@ -87,10 +86,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.G16_TOKEN }}
         run: |
-          TAG="v1.0.0"
+          TAG="v1.0.1"
           gh release delete "$TAG" --repo tlsgusdlf33/G16 --yes --cleanup-tag || true
-          gh release create "$TAG" out/G16-app-1.0.0.apk out/G16-app-1.0.0.aab out/G16-prototype.zip \
-            --repo tlsgusdlf33/G16 --title "야시장 합치기 1.0.0" \
+          gh release create "$TAG" out/G16-app-1.0.1.apk out/G16-app-1.0.1.aab out/G16-prototype.zip \
+            --repo tlsgusdlf33/G16 --title "야시장 합치기 1.0.1" \
             --notes "머지 경영 게임. AdMob(하단 배너·네이티브·앱 오프닝·보상형) 연동. 패키지 com.makaron.g16nightmarket, targetSdk 36"
           for old in $(gh release list --repo tlsgusdlf33/G16 --limit 50 --json tagName -q '.[].tagName' | grep -v "^$TAG$" || true); do
             gh release delete "$old" --repo tlsgusdlf33/G16 --yes --cleanup-tag || true
