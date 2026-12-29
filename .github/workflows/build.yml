@@ -3,6 +3,8 @@ name: build-g16
 # (예외: 강제 업데이트용 app-config.json, 개인정보처리방침 privacy.html, gh-pages 번들)
 # 비공개 G16 소스를 G16_TOKEN으로 가져와 빌드하고, 결과를 비공개 릴리스 최신본으로 되돌린 뒤
 # 공개 아티팩트·이전 실행 기록을 삭제한다. 워크플로 자체와 app-config/privacy/gh-pages는 삭제하지 않는다.
+# 고정 업로드 키는 이 공개 저장소의 Actions Secrets(ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD)로만
+# 복원한다. 키스토어·비밀번호를 비공개 저장소 signing/ 등에 커밋하는 방식은 쓰지 않는다(토큰 유출 시 함께 노출).
 on:
   workflow_dispatch:  # 수동 실행 전용
 permissions:
@@ -27,6 +29,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Install Android platform 36 (runner SDK only)
+        run: |
+          # android-actions/setup-android는 쓰지 않는다. 러너에 이미 있는 SDK로 플랫폼 36만 설치한다.
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-36"
       - name: Install Gradle
         run: |
           curl -sL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-8.9-bin.zip
@@ -53,6 +61,19 @@ jobs:
       - name: Build APK and AAB
         working-directory: src/android/g16
         run: gradle --no-daemon assembleRelease bundleRelease
+      - name: Verify AdMob app ID in manifest
+        run: |
+          # APK 문자열 grep이 아니라 매니페스트를 직접 덤프해 APPLICATION_ID 메타데이터를 확인한다.
+          AAPT2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          APK=src/android/g16/app/build/outputs/apk/release/app-release.apk
+          "$AAPT2" dump xmltree "$APK" --file AndroidManifest.xml > /tmp/manifest.txt
+          grep -A2 'com.google.android.gms.ads.APPLICATION_ID' /tmp/manifest.txt
+          if ! grep -q 'ca-app-pub-2585881738799653~3348381622' /tmp/manifest.txt; then
+            echo "::error::매니페스트에서 실제 AdMob 앱 ID를 찾지 못했습니다."; exit 1
+          fi
+          if grep -q '3940256099942544' /tmp/manifest.txt; then
+            echo "::error::매니페스트에 Google 테스트 AdMob 앱 ID가 남아 있습니다."; exit 1
+          fi
       - name: Collect outputs
         run: |
           mkdir -p out
@@ -69,7 +90,7 @@ jobs:
           gh release delete "$TAG" --repo tlsgusdlf33/G16 --yes --cleanup-tag || true
           gh release create "$TAG" out/G16-app-1.0.0.apk out/G16-app-1.0.0.aab out/G16-prototype.zip \
             --repo tlsgusdlf33/G16 --title "야시장 합치기 1.0.0" \
-            --notes "머지 경영 게임. AdMob(하단 배너·네이티브·앱 오프닝·보상형) 연동. 패키지 com.makaron.g16nightmarket(임시), targetSdk 36"
+            --notes "머지 경영 게임. AdMob(하단 배너·네이티브·앱 오프닝·보상형) 연동. 패키지 com.makaron.g16nightmarket, targetSdk 36"
           for old in $(gh release list --repo tlsgusdlf33/G16 --limit 50 --json tagName -q '.[].tagName' | grep -v "^$TAG$" || true); do
             gh release delete "$old" --repo tlsgusdlf33/G16 --yes --cleanup-tag || true
           done
