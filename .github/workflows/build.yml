@@ -77,8 +77,8 @@ jobs:
       - name: Collect outputs
         run: |
           mkdir -p out
-          cp src/android/g16/app/build/outputs/apk/release/app-release.apk out/G16-app-1.0.1.apk
-          cp src/android/g16/app/build/outputs/bundle/release/app-release.aab out/G16-app-1.0.1.aab
+          cp src/android/g16/app/build/outputs/apk/release/app-release.apk out/G16-app-1.0.2.apk
+          cp src/android/g16/app/build/outputs/bundle/release/app-release.aab out/G16-app-1.0.2.aab
           (cd src/prototype && zip -qr ../../out/G16-prototype.zip .)
           ls -lh out
           if find out -iname '*.jks' -o -iname '*password*' | grep .; then exit 1; fi
@@ -86,10 +86,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.G16_TOKEN }}
         run: |
-          TAG="v1.0.1"
+          TAG="v1.0.2"
           gh release delete "$TAG" --repo tlsgusdlf33/G16 --yes --cleanup-tag || true
-          gh release create "$TAG" out/G16-app-1.0.1.apk out/G16-app-1.0.1.aab out/G16-prototype.zip \
-            --repo tlsgusdlf33/G16 --title "야시장 합치기 1.0.1" \
+          gh release create "$TAG" out/G16-app-1.0.2.apk out/G16-app-1.0.2.aab out/G16-prototype.zip \
+            --repo tlsgusdlf33/G16 --title "야시장 합치기 1.0.2" \
             --notes "머지 경영 게임. AdMob(하단 배너·네이티브·앱 오프닝·보상형) 연동. 패키지 com.makaron.g16nightmarket, targetSdk 36"
           for old in $(gh release list --repo tlsgusdlf33/G16 --limit 50 --json tagName -q '.[].tagName' | grep -v "^$TAG$" || true); do
             gh release delete "$old" --repo tlsgusdlf33/G16 --yes --cleanup-tag || true
